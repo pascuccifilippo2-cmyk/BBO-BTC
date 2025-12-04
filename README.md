@@ -1,75 +1,105 @@
-# Blackbird-assignment Spot–Perpetual Market Simulator
+Spot & Perpetual BTC Market Simulator (Modular Version)
 
-This repository contains a Python code that simulates a Spot BTC market and a Perpetual BTC futures market and executes an arbitrage-inspired strategy on top of them. It recreates market microstructure (orderbooks, quantities, spreads, funding, sentiment) without needing a real exchange connection.
-The goal is to understand and test arbitrage logic before integrating with Bybit or any live trading API.
+This repository contains a Python code that recreates a Spot BTC market and a Perpetual BTC Futures market and trades an arbitrage-inspired strategy on top of them.
+It models realistic market microstructure (multi-level orderbooks, quantities, spreads, sentiment shifts, funding mechanisms).
 
 1. How Market Behavior Is Simulated
-Each cycle generates realistic multi-level orderbooks for both Spot and Perp markets.
 
-Spot Market (generate_spot_orderbook)
+Market generation is handled by orderbook.py.
+Each cycle produces synthetic but realistic Spot and Perp orderbooks.
+Spot Market — generate_spot_orderbook()
+Generates SPOT_BOOK_LEVELS bid and ask levels
 
-    i) Creates SPOT_BOOK_LEVELS bid and ask levels
-    ii) Each level has a price and a random quantity
-    iii) Average spot price stored in avg_spot
-    iv) Perpetual Market (generate_perp_orderbook_from_spot)
+Each level has:
 
-A market mood is chosen:
-    
-    optimistic → perp priced above spot
-    pessimistic → perp priced below spot
+        i) (price, quantity) where quantity ∈ [0.01, 1.5]
+        ii) Ensures sorted orderbooks (bids ↓, asks ↑)
+        iii) Stores mid-price in avg_spot
+        iv) avg_spot = (best_spot_bid + best_spot_ask) / 2
 
-Perp levels are shifted relative to spot and Average perp price stored in avg_perp.
-Both markets always satisfy: best_bid < best_ask. 
+Perpetual Market — generate_perp_orderbook_from_spot()
+A market mood is chosen each cycle:
 
-2. Main Features of the Trading Engine (Short Overview)
+        i) optimistic → perp levels shifted above spot
+        ii) pessimistic → perp levels shifted below spot
+
+This produces structural conditions such as:
+
+        i) In optimistic cycles: highest_perp_bid > lowest_spot_ask
+        ii) In pessimistic cycles: lowest_perp_ask < highest_spot_bid
+
+Perp mid-price is stored in avg_perp.
+Both markets always satisfy: best_bid < best_ask.
+
+2. Main Features of the Trading Engine
+
+The core trading logic lives in engine.py, while helper logic lives in positions.py (spot inventory) and funding.py (funding PnL).
+
+Key features include:
+
+        i) Spread-based decision making spread = highest_bid_price - lowest_ask_price. If spread > threshold, arbitrage actions are triggered.
+        ii) Spot inventory tracking (btc_spot). Stores qty + entry_price and uses FIFO selling & supports partial liquidation (implemented in sell_spot_at_price())
+        iii) Inventory cap mechanism: if sum(btc_spot.qty) > btc_capqty, the engine triggers multi-level liquidation using up to: CAP_SELL_LEVELS bid levels.
+        iv) Perpetual exposure tracking (btc_perp). Stores only: {qty, side: "long"/"short"}. No price stored → PnL comes solely from funding.
+        v) One-sell-per-cycle rule: managed with spot_sell_done.
+        vi) Complete PnL tracking: realized_spot_pnl, realized_perp_funding_pnl. Both updated cycle by cycle. 
+
+ Funding PnL every funding cycle. Every: (cycle) % cycle_FR == 0 the engine: 
+
+        i) Adds multi-level perp entries (controlled by PERP_LEVEL).
+        ii) Computes net perp exposure: net_perp = sum(q for longs) - sum(q for shorts)
+        iii) Applies funding via compute_funding()
+        iv) Resets perp exposure
 
 
-       i) Spread-based decision making. Spread = highest_bid_price - lowest_ask_price
-       ii) Spot inventory (btc_spot) with FIFO selling and partial fills
-       iii) Inventory cap (btc_capqty) with multi-level liquidation (CAP_SELL_LEVELS)
-       iv) Perpetual exposure tracking (btc_perp) with long/short sides
-       v) Funding application every cycle_FR cycles using net_perp and funding_rate
-       vi) One-sell-per-cycle rule via spot_sell_done
-       vii) PnL tracking for spot and perp (realized_spot_pnl, realized_perp_funding_pnl)
 
 3. Strategy Overview
 
-At each cycle compute global best bid & ask across Spot and Perp.
-If spread > threshold:
-    
-    i) Optimistic market → buy spot (best_spot_ask), short perp
-    ii) Pessimistic market → sell spot (if profitable), long perp
+At each cycle, global BBO is computed across both Spot and Perp: Find highest bid among all bid levels (spot + perp) and Find lowest ask among all ask levels (spot + perp).
+Compute spread. If spread > threshold and Optimistic market:
 
-If total_btc_spot > btc_capqty, force a spot sell using up to CAP_SELL_LEVELS bid levels.
+        i) Buy spot at best_spot_ask
+        ii) Short perp at best perp bid or lowest perp ask
+        
+If spread > threshold and Pessimist market:
 
-Every cycle_FR cycles compute net_perp and apply funding PnL
-Reset perpetual exposure.
+        i) Sell spot if profitable: (compare entry_price vs. best spot bid)
+        ii) Long perp
 
-Then, Spot PnL is added to realized_spot_pnl, and funding PnL added to realized_perp_funding_pnl.
+If: total_btc_spot > btc_capqty force multi-level selling, independent of mood.
 
-4. What the Program Prints & Plots
-For each cycle, the simulator prints: Spot orderbook levels (spot_bids, spot_asks), Perp orderbook levels (perp_bids, perp_asks), Computed averages (avg_spot, avg_perp), Market mood (optimistic or pessimistic), Global highest bid & lowest ask, Spread value.
+Funding Logic
 
-If spread>threshold Trading actions taken like: Spot buy, Spot partial/total sell, Perp long / short entry.
-If cap triggered Forced liquidation due to inventory cap.
-If Funding events accours: net_perp, funding PnL applied.
+Every #cycle_FR cycle:
 
-Inventory status after each cycle  and Cumulative PnL so far.
+        i) Add multi-level perp entries
+        ii )Compute funding PnL based on: market mood, net_perp, avg_perp, perp orderbook quantities
 
-At the end:
+Append to realized_perp_funding_pnl.
 
-    i) Final BTC spot inventory
-    ii) Realized Spot PnL
-    iii) Realized Perp Funding PnL
-    iv) Total PnL
+4. What the Program Prints & Logs
 
-After the Simulation a three-panel figure is plotted:  
+All detailed information is stored in trading_sim.log via the custom logger.
+Console output (clean, no timestamps) includes: 
 
-    i) Panel 1 – Market Prices spot_avg_list and perp_avg_list
-    ii) Panel 2 – Spot Profit Per Cycle
-    iii) Panel 3 – Perp Funding Profit Per Cycle
+        i) Cycle number 
+        ii) Market mood 
+        iii) Average spot & perp
+        iv) Spread, Actions taken
+        v) Cap-triggered liquidations
+        vi) Funding events
+        vii) Per-cycle and cumulative PnL
+        viii) Inventory status
 
+5. What the Program Plots
 
-5. Requirements
-   python 3.8+ and matplotlib
+Generated by plots.py:
+
+        i) Panel 1 — Spot vs Perp Average Prices: Tracks divergence and convergence between the two markets.
+        ii) Panel 2 — Spot PnL Per Cycle: Realized trading profit from spot transactions.
+        iii) Panel 3 — Perp Funding PnL Per Cycle: Funding revenue or cost at each funding event.
+
+6. Requirements: Python3, matplotlib
+
 Install dependencies: pip install matplotlib
+Run the simulator: python main.py
