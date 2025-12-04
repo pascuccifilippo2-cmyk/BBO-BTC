@@ -1,4 +1,4 @@
-# Blackbird-assignment Spot–Perpetual Arbitrage Market Simulator
+# Blackbird-assignment Spot–Perpetual Market Simulator
 
 This repository contains a Python code that simulates a Spot BTC market and a Perpetual BTC futures market and executes an arbitrage-inspired strategy on top of them. It recreates market microstructure (orderbooks, quantities, spreads, funding, sentiment) without needing a real exchange connection.
 The goal is to understand and test arbitrage logic before integrating with Bybit or any live trading API.
